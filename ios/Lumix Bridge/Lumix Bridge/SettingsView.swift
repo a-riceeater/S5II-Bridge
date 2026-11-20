@@ -11,6 +11,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var monitor = model.monitor
 
         NavigationStack {
             Form {
@@ -42,11 +43,19 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Keep monitor quality ready", isOn: $monitor.keepQualityReady)
+                } header: {
+                    Text("Live Monitor")
+                } footer: {
+                    Text("Off: the stream stays at the smallest size until the monitor opens, and the size is never changed mid-take — so opening the monitor while recording shows a low-resolution feed until you stop.\n\nOn: the camera streams at the monitor's quality for the whole session, so it's sharp immediately. Frames are still discarded undecoded while the monitor is closed; the cost is extra Wi-Fi traffic.")
+                }
+
+                Section {
                     Toggle("Haptic feedback", isOn: $model.hapticsEnabled)
                 } header: {
                     Text("Behaviour")
                 } footer: {
-                    Text("A stream runs in the background at the smallest frame size and is discarded without being decoded. It is not a preview — the camera simply will not stay in record mode without one, and the shutter stops working if it lapses.")
+                    Text("A stream runs in the background at the smallest frame size and is discarded without being decoded — the camera will not stay in record mode without one, and the shutter stops working if it lapses. Frames are only decoded while the Live Monitor is open.")
                 }
 
                 Section {

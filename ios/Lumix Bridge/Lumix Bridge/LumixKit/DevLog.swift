@@ -82,6 +82,14 @@ public final class DevLog {
                                 _ category: LogCategory,
                                 _ message: String,
                                 detail: String? = nil) {
+        Self.post(level, category, message, detail: detail)
+    }
+
+    /// Callable from any isolation domain without touching `shared` off-main.
+    nonisolated public static func post(_ level: LogLevel,
+                                        _ category: LogCategory,
+                                        _ message: String,
+                                        detail: String? = nil) {
         let entry = LogEntry(date: Date(), level: level, category: category,
                              message: message, detail: detail)
         Task { @MainActor in
@@ -121,15 +129,15 @@ public final class DevLog {
 }
 
 // Convenience shorthands used across LumixKit.
-@inline(__always) func logDebug(_ c: LogCategory, _ m: String, detail: String? = nil) {
-    DevLog.shared.log(.debug, c, m, detail: detail)
+@inline(__always) nonisolated func logDebug(_ c: LogCategory, _ m: String, detail: String? = nil) {
+    DevLog.post(.debug, c, m, detail: detail)
 }
-@inline(__always) func logInfo(_ c: LogCategory, _ m: String, detail: String? = nil) {
-    DevLog.shared.log(.info, c, m, detail: detail)
+@inline(__always) nonisolated func logInfo(_ c: LogCategory, _ m: String, detail: String? = nil) {
+    DevLog.post(.info, c, m, detail: detail)
 }
-@inline(__always) func logWarn(_ c: LogCategory, _ m: String, detail: String? = nil) {
-    DevLog.shared.log(.warning, c, m, detail: detail)
+@inline(__always) nonisolated func logWarn(_ c: LogCategory, _ m: String, detail: String? = nil) {
+    DevLog.post(.warning, c, m, detail: detail)
 }
-@inline(__always) func logError(_ c: LogCategory, _ m: String, detail: String? = nil) {
-    DevLog.shared.log(.error, c, m, detail: detail)
+@inline(__always) nonisolated func logError(_ c: LogCategory, _ m: String, detail: String? = nil) {
+    DevLog.post(.error, c, m, detail: detail)
 }

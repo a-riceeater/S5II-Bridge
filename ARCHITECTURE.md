@@ -165,9 +165,9 @@ appears (6 s cap) before returning, and `record_toggle` reads fresh state rather
 the cached keepalive sample. **Any iOS UI must do the same** — and should show a
 "stopping…" state for those ~2 s rather than pretending it's instant.
 
-## There is no live view — but there is a stream
+## The main screen has no live view — but there is a stream
 
-The app shows no preview and decodes no frames. It still runs `startstream`,
+The shutter screen shows no preview and decodes no frames. It still runs `startstream`,
 because the camera will not *stay* in record mode without one:
 
 | | |
@@ -182,6 +182,96 @@ port, drains it, and discards every byte at the smallest frame size (`qvga`).
 
 `StreamSink` is deliberately **not** `@MainActor` — Network framework delivers on
 its own queue, and hopping to the main actor to throw bytes away is pure waste.
+
+## Live Monitor
+
+The monitor is the one screen that *does* look at the stream. It is built so the
+shutter path cannot tell whether it exists:
+
+| | Monitor closed | Monitor open |
+|---|---|---|
+| Stream datagrams | counted, discarded | handed to `LiveViewDecoder` |
+| Decode work | none | own serial queue; drops a datagram if a decode is running |
+| `liveviewsize` | `qvga` | user's choice (default `vga`) |
+| Extra camera requests | none | one `setsetting liveviewsize` on open, one on close |
+| Timers | none | 1 Hz local watchdog (fps / stall), no network |
+| Observers | — | frames go to `LiveMonitor`, a separate `@Observable` the main screen never reads |
+
+`liveviewsize` changes go through `BridgeModel.syncLiveViewSize()`, which only sends
+once `startstream` has succeeded, in `cammode=rec`, with no take rolling and no
+shutter command in flight. A change that can't go yet stays pending and lands on the
+next idle snapshot — so opening the monitor mid-take keeps `qvga` until the stop.
+The monitor tears down on disappear and on `.background`, not on `.inactive`.
+
+**Unverified on DC-S5M2 fw 3.61:**
+
+- **Datagram framing.** `LiveViewDecoder.extractJPEG` assumes one complete JPEG per
+  datagram after a short header (true on older bodies) and scans for `FF D8 FF`
+  rather than trusting a header length. The first datagram of each session is
+  hex-dumped to the developer log, and the monitor says "frames don't decode" if
+  datagrams arrive but nothing parses — that is the cue to fix this one function.
+- **Touch AF, one-shot AF, power zoom, focus peaking, zebras, audio levels.** These
+  sit behind `MonitorControlBackend`; the shipped `PlaceholderMonitorBackend` sends
+  nothing and just logs. Candidate verbs are listed in `MonitorFeature.candidate`.
+  Probe them by hand from the developer console with the camera idle before wiring
+  them in — an unknown verb that returns `err_busy` latches the session fault.
+
+Grid, centre mark, frame guides and the histogram are computed on the phone and
+need no protocol.
+
+### "Keep quality ready" (opt-in)
+
+Because `liveviewsize` is never changed mid-take, opening the monitor *during* a
+recording shows the `qvga` feed until the stop. The **Keep monitor quality ready**
+toggle (Settings, and the monitor's overlay menu) holds the camera at the monitor's
+quality for the whole session instead. Frames are still discarded undecoded while the
+monitor is closed, so phone CPU is unchanged — the cost is Wi-Fi airtime on the
+camera's link, which is shared with the shutter's HTTP requests. Off by default.
+
+The monitor's top bar shows resolution, decoded fps and **stream throughput** (bytes
+arriving at the sink per second, including frames the decoder dropped) — use it to
+replace the estimates below with measurements.
+
+### Open test: `liveviewsize` during a take
+
+If this passes, the toggle above becomes unnecessary: the monitor can raise the size
+on open even mid-take, and `syncLiveViewSize()` can drop its recording gates **for
+this one setting only**.
+
+Why it's untested and gated: it is a `setsetting`, nobody has sent one mid-recording
+on this body, and the two observed hard locks both started with a rejected command
+followed by more traffic (§5bis of the protocol doc).
+
+Procedure — on a body you're willing to power-cycle, with a scratch card:
+
+1. Connect, start a throwaway recording, wait ~5 s.
+2. Developer console: `mode=setsetting&type=liveviewsize&value=vga` — **send once.**
+3. **Any reply other than `ok` → stop.** Send nothing else; stop the take on the body
+   and check it's responsive. If `err_busy`, the session fault latches by design —
+   leave it latched until the body is checked. Record the reply here as a negative.
+4. If `ok`: confirm `<rec>on</rec>` and a decrementing `video_remaincapacity` on the
+   next keepalives, and the monitor's resolution readout changing to 640×480.
+5. Send `value=qvga` once, confirm the same, then stop the take and check the clip
+   on the card is intact and unbroken.
+6. Repeat 2–5 twice more. Only three clean passes count as confirmed.
+
+Then remove `!isRecording`, `!isTransitioning` and `state?.isRecording == false` from
+the guard in `syncLiveViewSize()` (keep `streamLive`, `phase.isReady` and the record-mode
+check), and update §10 of the protocol doc.
+
+### Bandwidth — estimates, not measurements
+
+The stream has never been captured on this body, so these are bounded estimates. Only
+`qvga` (320×240) and `vga` (640×480) are safe to name; `low` / `standard` / `fine`
+resolutions are unknown — read them off the monitor's readout.
+
+| Size | Frame (JPEG) | @ 30 fps |
+|---|---|---|
+| `qvga` 320×240 | ~8–15 KB | **~2–4 Mbit/s** |
+| `vga` 640×480 | ~25–50 KB | **~6–12 Mbit/s** |
+| hard ceiling | ≤ ~64 KB (one JPEG per UDP datagram) | ~15 Mbit/s |
+
+The ceiling only holds if the one-JPEG-per-datagram assumption does.
 
 ## `recmode` never touches the shutter path
 

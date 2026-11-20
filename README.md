@@ -73,6 +73,10 @@ meant for protocol poking — it has the abandoned-session problem by constructi
 - **Finds the camera itself** — subnet sweep, no IP entry, no multicast entitlement
 - **Optimistic shutter** — the button flips instantly and reconciles against the camera;
   `stop` shows a real "Stopping…" state for the ~2 s the camera takes to finalise a clip
+- **Live Monitor** — an optional full-screen view with the camera feed, exposure
+  settings, telemetry and the shutter. It costs nothing until it is opened; see
+  `ARCHITECTURE.md` → *Live Monitor*. The feed decoder and the AF / zoom / peaking /
+  zebra / audio controls are **unverified placeholders** on the S5II
 - **Developer console** — every request/response with level and category filters, search,
   export, plus a raw `cam.cgi` prompt that runs against the live session
 
@@ -83,8 +87,12 @@ meant for protocol poking — it has the abandoned-session problem by constructi
 | `LumixKit/LumixDiscovery.swift` | Subnet sweep, UDN-keyed |
 | `LumixKit/LumixSession.swift` | Pairing, keepalive, recovery, record verbs |
 | `LumixKit/DevLog.swift` | In-memory ring buffer behind the developer view |
+| `LumixKit/StreamSink.swift` | UDP sink holding record mode; optional frame tap for the monitor |
+| `LumixKit/LiveViewDecoder.swift` | Datagram → JPEG → image, off-main, drop-don't-queue (**unverified framing**) |
+| `LumixKit/MonitorControls.swift` | Protocol + placeholder backend for monitor controls with no confirmed verbs |
+| `LiveMonitor.swift` / `MonitorView.swift` | Monitor state (separate observable) and UI |
 
-Requires iOS 26. Two Info.plist keys are wired up already and are both mandatory:
+Requires iOS 26.5 (built with Xcode 26.6 / iOS 26.5 SDK). Two Info.plist keys are wired up already and are both mandatory:
 `NSLocalNetworkUsageDescription` (subnet sweep) and `NSAppTransportSecurity →
 NSAllowsLocalNetworking` (the camera speaks plain HTTP on a private address).
 

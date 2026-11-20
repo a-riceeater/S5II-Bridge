@@ -2,6 +2,13 @@
 //  ContentView.swift
 //  Lumix Bridge
 //
+//  The shutter screen. Deliberately plain: a flat background, one status card,
+//  the record button, one telemetry strip. Liquid Glass is used only for
+//  controls and the few surfaces that float above the background.
+//
+//  The Live Monitor is a separate full-screen view. Nothing it does runs while
+//  this screen is showing.
+//
 
 import SwiftUI
 
@@ -12,45 +19,53 @@ struct ContentView: View {
     @State private var showLogs = false
     @State private var showSettings = false
     @State private var showExposure = false
-    @Namespace private var glass
+    @State private var showMonitor = false
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                backdrop
-                VStack(spacing: 28) {
-                    StatusCard(namespace: glass)
-                    Spacer(minLength: 0)
-                    RecordButton()
-                    Spacer(minLength: 0)
-                    TelemetryRow(namespace: glass)
-                }
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
+            VStack(spacing: 24) {
+                StatusCard()
+                Spacer(minLength: 0)
+                RecordButton()
+                Spacer(minLength: 0)
+                TelemetryStrip()
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(.systemBackground))
             .navigationTitle("Lumix Bridge")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showSettings = true } label: {
-                        Label("Settings", systemImage: "slider.horizontal.3")
+                        Label("Settings", systemImage: "gearshape")
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showExposure = true } label: {
                         Label("Exposure", systemImage: "camera.aperture")
                     }
                     .disabled(!model.canRecord)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
                     Button { showLogs = true } label: {
                         Label("Developer log", systemImage: "terminal")
                     }
                 }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) {
+                    Button { showMonitor = true } label: {
+                        Label("Live Monitor", systemImage: "play.rectangle")
+                            .labelStyle(.titleAndIcon)
+                            .padding(.horizontal, 6)
+                    }
+                    .disabled(!model.canRecord)
+                }
+                ToolbarSpacer(.flexible, placement: .bottomBar)
             }
             .sheet(isPresented: $showLogs) { DevLogView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showExposure) { CameraSettingsView() }
+            .fullScreenCover(isPresented: $showMonitor) { MonitorView() }
         }
         .onChange(of: scenePhase) { _, phase in
             model.handleScenePhase(phase)
@@ -58,19 +73,6 @@ struct ContentView: View {
         .task {
             if model.shouldAutoConnect { model.connect() }
         }
-    }
-
-    /// Recording tints the whole backdrop — peripheral-vision feedback so you
-    /// can tell the camera is rolling without reading anything.
-    private var backdrop: some View {
-        LinearGradient(
-            colors: model.isRecording
-                ? [.red.opacity(0.35), .black.opacity(0.85)]
-                : [Color.accentColor.opacity(0.18), .black.opacity(0.9)],
-            startPoint: .top, endPoint: .bottom
-        )
-        .ignoresSafeArea()
-        .animation(.smooth(duration: 0.45), value: model.isRecording)
     }
 }
 
@@ -82,54 +84,59 @@ private struct RecordButton: View {
     private var enabled: Bool { model.canRecord }
 
     var body: some View {
-        Button {
-            model.toggleRecording()
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(.clear)
-                    .frame(width: 232, height: 232)
+        VStack(spacing: 20) {
+            Button {
+                model.toggleRecording()
+            } label: {
+                ZStack {
+                    // Circle -> rounded square is the universal "rolling" affordance.
+                    RoundedRectangle(cornerRadius: model.isRecording ? 28 : 84,
+                                     style: .continuous)
+                        .fill(enabled ? Color.red : Color.gray.opacity(0.6))
+                        .frame(width: model.isRecording ? 88 : 168,
+                               height: model.isRecording ? 88 : 168)
 
-                // Circle -> rounded square is the universal "rolling" affordance.
-                RoundedRectangle(cornerRadius: model.isRecording ? 32 : 88,
-                                 style: .continuous)
-                    .fill(enabled ? Color.red : Color.gray)
-                    .frame(width: model.isRecording ? 96 : 176,
-                           height: model.isRecording ? 96 : 176)
-                    .shadow(color: .red.opacity(model.isRecording ? 0.55 : 0), radius: 28)
-
-                if model.isTransitioning {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
+                    if model.isTransitioning {
+                        ProgressView()
+                            .controlSize(.large)
+                            .tint(.white)
+                    }
                 }
+                .frame(width: 216, height: 216)
+                .contentShape(Circle())
             }
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .glassEffect(
-            .regular.tint(model.isRecording ? .red.opacity(0.5) : .clear).interactive(),
-            in: Circle()
-        )
-        .animation(.bouncy(duration: 0.35), value: model.isRecording)
-        .animation(.smooth, value: enabled)
-        .opacity(enabled ? 1 : 0.45)
-        .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
-        .accessibilityAddTraits(.isButton)
-        .overlay(alignment: .bottom) {
-            Text(caption)
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .glassEffect(
+                .regular.tint(model.isRecording ? .red.opacity(0.3) : .clear).interactive(),
+                in: Circle()
+            )
+            .animation(.bouncy(duration: 0.35), value: model.isRecording)
+            .animation(.smooth, value: enabled)
+            .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
+
+            caption
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
-                .offset(y: 44)
+                .foregroundStyle(model.isRecording ? Color.red : .secondary)
+                .monospacedDigit()
                 .contentTransition(.opacity)
         }
     }
 
-    private var caption: String {
-        if !enabled { return model.phase.label }
-        if model.isTransitioning && !model.isRecording { return "Stopping…" }
-        return model.isRecording ? "Recording" : "Tap to record"
+    @ViewBuilder
+    private var caption: some View {
+        if !enabled {
+            Text(model.phase.label)
+        } else if model.isTransitioning && !model.isRecording {
+            Text("Stopping…")
+        } else if model.isRecording, let since = model.recordingSince {
+            // 1 Hz, and only exists while rolling.
+            TimelineView(.periodic(from: since, by: 1)) { ctx in
+                Text("REC  \(RecordingClock.string(from: since, to: ctx.date))")
+            }
+        } else {
+            Text("Tap to record")
+        }
     }
 }
 
@@ -137,34 +144,29 @@ private struct RecordButton: View {
 
 private struct StatusCard: View {
     @Environment(BridgeModel.self) private var model
-    let namespace: Namespace.ID
 
     var body: some View {
-        GlassEffectContainer(spacing: 14) {
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 10, height: 10)
-                        .shadow(color: dotColor.opacity(0.8), radius: 5)
-                    Text(model.camera?.friendlyName ?? "No camera")
-                        .font(.headline)
-                    Spacer()
-                    if case .searching = model.phase { ProgressView().controlSize(.small) }
-                    if case .connecting = model.phase { ProgressView().controlSize(.small) }
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 9, height: 9)
+                Text(model.camera?.friendlyName ?? "No camera")
+                    .font(.headline)
+                Spacer()
+                if isBusy { ProgressView().controlSize(.small) }
+            }
 
-                Text(model.statusLine)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
+            Text(model.statusLine)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
+            if hasActions {
                 HStack(spacing: 8) {
                     if needsAction {
                         Button("Retry") { model.reconnect() }
                             .buttonStyle(.glassProminent)
-                            .controlSize(.small)
                     }
                     // "Give me my camera back": a Lumix under remote control
                     // disables its physical buttons, so releasing needs to be
@@ -172,27 +174,39 @@ private struct StatusCard: View {
                     if model.phase.isReady {
                         Button("Release camera") { model.disconnect() }
                             .buttonStyle(.glass)
-                            .controlSize(.small)
                     }
                     if model.userDisconnected {
                         Button("Connect") { model.connect() }
                             .buttonStyle(.glassProminent)
-                            .controlSize(.small)
                     }
-                    Spacer()
                 }
+                .controlSize(.small)
+                .padding(.top, 2)
             }
-            .padding(16)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .glassEffectID("status", in: namespace)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var isBusy: Bool {
+        switch model.phase {
+        case .searching, .connecting: true
+        default: false
         }
     }
 
     private var needsAction: Bool {
         switch model.phase {
-        case .refused, .failed, .disconnected: true
+        case .refused, .failed: true
+        // After an explicit release, "Connect" is the one action — not both.
+        case .disconnected: !model.userDisconnected
         default: false
         }
+    }
+
+    private var hasActions: Bool {
+        needsAction || model.phase.isReady || model.userDisconnected
     }
 
     private var dotColor: Color {
@@ -207,19 +221,19 @@ private struct StatusCard: View {
 
 // MARK: - Telemetry
 
-private struct TelemetryRow: View {
+private struct TelemetryStrip: View {
     @Environment(BridgeModel.self) private var model
-    let namespace: Namespace.ID
 
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) {
-                chip("battery.100", model.state?.battery ?? "—", "Battery")
-                chip("clock", model.state?.remainingTimeString ?? "—", "Remaining")
-                chip("sdcard", sdLabel, "Card")
-            }
+        HStack(spacing: 0) {
+            item("battery.100", model.state?.battery ?? "—", "Battery")
+            Divider().frame(height: 32)
+            item("clock", model.state?.remainingTimeString ?? "—", "Remaining")
+            Divider().frame(height: 32)
+            item("sdcard", sdLabel, "Card")
         }
-        .padding(.bottom, 8)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var sdLabel: String {
@@ -230,15 +244,17 @@ private struct TelemetryRow: View {
         }
     }
 
-    private func chip(_ symbol: String, _ value: String, _ label: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+    private func item(_ symbol: String, _ value: String, _ label: String) -> some View {
+        VStack(spacing: 3) {
+            Label(value, systemImage: symbol)
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .labelStyle(.titleAndIcon)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 

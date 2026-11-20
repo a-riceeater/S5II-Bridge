@@ -572,6 +572,11 @@ Watch for: `<sdcardstatus>`, `<video_remaincapacity>` hitting 0, `<temperature>`
 - Exact refusal count that trips the lockout (deliberately not re-tested)
 - 3 s keepalive is a recommendation with margin; only the ~12 s death boundary was measured
 - Behaviour on other firmware or S5IIX / GH6 / G9II bodies
+- **Whether `setsetting liveviewsize` is safe during a recording.** Never sent
+  mid-take; the iOS client gates it out. Test procedure in `ARCHITECTURE.md` →
+  *Open test: liveviewsize during a take*.
+- **Live-view datagram format and bandwidth.** No datagram has been captured on this
+  body; see `ARCHITECTURE.md` → *Live Monitor* for the assumption the iOS decoder makes.
 - **The `value2` encoding that renders the client name correctly on the connect prompt.**
   `hex(utf-8)` renders as CJK squares. `hex(utf-16-le)` showed `-`, but that observation is
   contaminated by the re-arm race above, so it is not a clean result. `setsetting

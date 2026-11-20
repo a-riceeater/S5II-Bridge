@@ -85,12 +85,20 @@ final class BridgeModel {
 
     private var session: LumixSession?
 
+    /// The Live Monitor's state. A separate observable on purpose: its frames
+    /// update at up to 30 fps and nothing on the main screen observes it.
+    let monitor: LiveMonitor
+
     init() {
         let defaults = UserDefaults.standard
         self.clientName = defaults.string(forKey: Keys.clientName) ?? "S5II Bridge"
         self.nameEncoding = PairingCodec.NameEncoding(
             rawValue: defaults.string(forKey: Keys.nameEncoding) ?? "") ?? .utf16LE
         self.hapticsEnabled = defaults.object(forKey: Keys.haptics) as? Bool ?? true
+
+        let sink = StreamSink()
+        self.streamSink = sink
+        self.monitor = LiveMonitor(sink: sink)
 
         // [weak self] must be on the OUTER closure: putting it only on the inner
         // Task would still capture self strongly here, during init.
@@ -101,6 +109,9 @@ final class BridgeModel {
         }
         self.session = session
 
+        monitor.onActiveChange = { [weak self] _ in self?.syncLiveViewSize() }
+        monitor.onQualityChange = { [weak self] in self?.syncLiveViewSize() }
+
         let cachedHost = defaults.string(forKey: Keys.lastHost)
         Task { await session.seedCachedHost(cachedHost) }
         logInfo(.app, "Lumix Bridge started")
@@ -108,12 +119,17 @@ final class BridgeModel {
 
     // MARK: - Stream sink
     //
-    // There is no live view in this app. The stream exists solely because the
-    // camera will not stay in record mode without one — see StreamSink. The
-    // datagrams are bound, drained and discarded at the smallest frame size.
+    // The stream exists first and foremost because the camera will not stay in
+    // record mode without one — see StreamSink. Normally the datagrams are
+    // bound, drained and discarded at the smallest frame size. Only while the
+    // Live Monitor is on screen are they decoded, at the size it asks for.
 
-    let streamSink = StreamSink()
+    let streamSink: StreamSink
     private var streamStarted = false
+    /// True only once `startstream` has actually succeeded.
+    private var streamLive = false
+    /// What we last told the camera. nil = unknown (new stream).
+    private var appliedLiveViewSize: LiveViewSize?
 
     /// Brings up the UDP socket first, then asks the camera to stream to it, so
     /// the first datagrams aren't answered with ICMP port-unreachable.
@@ -131,7 +147,9 @@ final class BridgeModel {
                 streamStarted = false
                 logWarn(.session, "stream did not start — record mode will keep lapsing")
             } else {
-                await session?.setLiveViewSize(.qvga)   // smallest; never decoded
+                streamLive = true
+                appliedLiveViewSize = nil
+                syncLiveViewSize()   // qvga unless the monitor is open
             }
         }
     }
@@ -139,10 +157,37 @@ final class BridgeModel {
     private func teardownStream() {
         guard streamStarted else { return }
         streamStarted = false
+        streamLive = false
+        appliedLiveViewSize = nil
         Task {
             await session?.stopStream()
             streamSink.stop()
         }
+    }
+
+    /// Smallest frames unless someone is watching — or the user opted to keep
+    /// the monitor's quality ready (see LiveMonitor.keepQualityReady).
+    private var desiredLiveViewSize: LiveViewSize {
+        monitor.isActive || monitor.keepQualityReady ? monitor.quality : .qvga
+    }
+
+    /// Pushes `liveviewsize` to the camera when it differs from what's wanted.
+    ///
+    /// Gated hard, because it is a setsetting: never with no stream, never
+    /// outside record mode, never while a take is (or might be) rolling, never
+    /// with a command outstanding. A change that can't go now is simply left
+    /// pending — `apply` re-runs this on every snapshot, so it lands as soon as
+    /// the camera is idle. In the normal (monitor closed) case this is a no-op
+    /// comparison and sends nothing.
+    private func syncLiveViewSize() {
+        let want = desiredLiveViewSize
+        guard want != appliedLiveViewSize,
+              streamLive, phase.isReady,
+              !isRecording, !isTransitioning,
+              state?.isRecording == false,
+              state?.isInRecordMode == true else { return }
+        appliedLiveViewSize = want
+        Task { await session?.setLiveViewSize(want) }
     }
 
     private func apply(_ snap: SessionSnapshot) {
@@ -163,6 +208,13 @@ final class BridgeModel {
         if wasRecording != snap.state?.isRecording {
             logDebug(.app, "rec → \(snap.state?.isRecording == true ? "on" : "off")")
         }
+        if snap.state?.isRecording == true, recordingSince == nil {
+            recordingSince = Date()
+        } else if snap.state?.isRecording == false, optimisticRecording != true {
+            recordingSince = nil
+        }
+
+        syncLiveViewSize()
 
         if let host = snap.host { UserDefaults.standard.set(host, forKey: Keys.lastHost) }
         if let udn = snap.camera?.udn { UserDefaults.standard.set(udn, forKey: Keys.lastUDN) }
@@ -225,6 +277,10 @@ final class BridgeModel {
 
     // MARK: - Recording
 
+    /// When the current take started, as seen by this app. Approximate if the
+    /// camera was already rolling when we connected.
+    private(set) var recordingSince: Date?
+
     func toggleRecording() {
         guard canRecord else { return }
         let target = !isRecording
@@ -232,6 +288,7 @@ final class BridgeModel {
         // Optimistic: paint the new state now, reconcile when the camera replies.
         optimisticRecording = target
         isTransitioning = true
+        if target { recordingSince = Date() }
         haptic(target ? .heavy : .medium)
 
         Task {
@@ -245,6 +302,7 @@ final class BridgeModel {
                 // Roll the optimistic state back and surface why.
                 optimisticRecording = nil
                 isTransitioning = false
+                if target { recordingSince = nil }
                 lastError = error.localizedDescription
                 logError(.command, "record \(target ? "start" : "stop") failed",
                          detail: error.localizedDescription)

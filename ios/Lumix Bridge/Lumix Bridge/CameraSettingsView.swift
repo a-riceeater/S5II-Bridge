@@ -138,7 +138,7 @@ struct CameraSettingsView: View {
 
 // MARK: - Picker
 
-private struct SettingPickerView: View {
+struct SettingPickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(BridgeModel.self) private var model
     let key: SettingKey
