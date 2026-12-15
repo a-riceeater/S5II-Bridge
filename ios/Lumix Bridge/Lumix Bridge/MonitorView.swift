@@ -48,11 +48,13 @@ struct MonitorView: View {
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .sheet(item: $editing) { SettingPickerView(key: $0) }
         .onAppear {
             if scenePhase == .active { start() }
         }
         .onDisappear { stop() }
+        .onChange(of: model.settingsAvailable) { _, available in
+            if !available { withAnimation(.smooth(duration: 0.25)) { editing = nil } }
+        }
         .onChange(of: scenePhase) { _, phase in
             // .inactive (Control Center, a notification) keeps running: the
             // feed is still on screen, and bouncing liveviewsize for a glance
@@ -90,6 +92,7 @@ struct MonitorView: View {
                     TopBar(onClose: { dismiss() })
                     Spacer()
                     bottomLeft
+                    dialPanel
                     SettingsStrip(editing: $editing)
                 }
                 SideControls(recordFirst: true)
@@ -101,11 +104,28 @@ struct MonitorView: View {
                 TopBar(onClose: { dismiss() })
                 Spacer()
                 bottomLeft
+                dialPanel
                 SettingsStrip(editing: $editing)
                 SideControls(recordFirst: false)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+        }
+    }
+
+    /// The dial for whichever chip is selected, right above the strip so the
+    /// feed stays visible while you scrub.
+    @ViewBuilder
+    private var dialPanel: some View {
+        if let key = editing {
+            SettingDial(key: key)
+                .id(key)   // fresh scroll position per setting
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: 560)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
@@ -416,15 +436,17 @@ private struct SettingsStrip: View {
 
     private func chip(_ key: SettingKey) -> some View {
         let enabled = model.settingsAvailable && !model.choices(for: key).isEmpty
-            && !model.isLoadingSettings
+        let selected = editing == key
         return Button {
-            editing = key
+            withAnimation(.smooth(duration: 0.25)) {
+                editing = selected ? nil : key
+            }
         } label: {
             VStack(spacing: 2) {
                 Text(short(key))
                     .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(model.settings.label(key))
+                    .foregroundStyle(selected ? Color.yellow : Color.secondary)
+                Text(model.displayLabel(key))
                     .font(.subheadline.weight(.semibold))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -438,7 +460,9 @@ private struct SettingsStrip: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.5)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glassEffect(selected ? .regular.tint(.yellow.opacity(0.25)).interactive() : .regular.interactive(),
+                     in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func short(_ key: SettingKey) -> String {

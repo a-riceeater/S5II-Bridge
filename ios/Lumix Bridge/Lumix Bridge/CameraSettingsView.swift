@@ -13,8 +13,6 @@ struct CameraSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(BridgeModel.self) private var model
 
-    @State private var editing: SettingKey?
-
     var body: some View {
         NavigationStack {
             Group {
@@ -48,9 +46,6 @@ struct CameraSettingsView: View {
                     .disabled(model.isLoadingSettings)
                 }
             }
-            .sheet(item: $editing) { key in
-                SettingPickerView(key: key)
-            }
         }
         .task {
             // Only fires when the sheet appears.
@@ -73,7 +68,11 @@ struct CameraSettingsView: View {
                 GlassEffectContainer(spacing: 12) {
                     VStack(spacing: 10) {
                         ForEach(SettingKey.allCases, id: \.self) { key in
-                            row(key)
+                            SettingDial(key: key)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 12)
+                                .padding(.bottom, 6)
+                                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
                     }
                 }
@@ -85,7 +84,7 @@ struct CameraSettingsView: View {
                         .padding(.top, 4)
                 }
 
-                Text("Values are read when you open this sheet or tap Refresh. Nothing polls in the background — the connection stays reserved for the shutter.")
+                Text("Drag or flick a dial; the camera is set when it comes to rest. Values are read when you open this sheet or tap Refresh. Nothing polls in the background — the connection stays reserved for the shutter.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)
@@ -100,84 +99,6 @@ struct CameraSettingsView: View {
             }
         }
     }
-
-    private func row(_ key: SettingKey) -> some View {
-        let hasChoices = !model.choices(for: key).isEmpty
-        return Button {
-            guard hasChoices else { return }
-            editing = key
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: key.symbol)
-                    .font(.system(size: 17))
-                    .frame(width: 28)
-                    .foregroundStyle(.secondary)
-                Text(key.title)
-                    .font(.body)
-                Spacer()
-                Text(model.settings.label(key))
-                    .font(.body.weight(.semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                if hasChoices {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!hasChoices || model.isLoadingSettings)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .opacity(hasChoices ? 1 : 0.55)
-    }
-}
-
-// MARK: - Picker
-
-struct SettingPickerView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(BridgeModel.self) private var model
-    let key: SettingKey
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(model.choices(for: key), id: \.self) { value in
-                    Button {
-                        model.apply(key, value: value)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(SettingFormat.label(for: key, raw: value))
-                                .monospacedDigit()
-                            Spacer()
-                            if value == model.settings.raw(key) {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .navigationTitle(key.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
-extension SettingKey: Identifiable {
-    public var id: String { rawValue }
 }
 
 #Preview {

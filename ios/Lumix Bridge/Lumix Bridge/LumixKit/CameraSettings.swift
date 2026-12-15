@@ -80,18 +80,19 @@ public enum SettingFormat {
         table.min { abs($0 - v) < abs($1 - v) } ?? v
     }
 
-    /// "1792/256" -> "1/125"; values <= 0 are exposures of a second or longer.
+    /// "1792/256" -> "1/125". Anything slower than about 1/2 reads in seconds
+    /// the way the camera shows it: 0.6", 0.8", 1", 1.3" … 60".
     public static func shutterLabel(_ raw: String) -> String {
         guard let n = numerator(raw) else { return raw }
-        if n > 0 {
-            let denom = pow(2.0, Double(n) / 256.0)
+        let denom = pow(2.0, Double(n) / 256.0)
+        if denom >= 1.9 {
             let snapped = nearest(denom, in: standardShutter)
             return "1/\(Int(snapped.rounded()))"
         }
-        let seconds = pow(2.0, Double(-n) / 256.0)
-        return seconds < 10
-            ? String(format: "%.1f\"", seconds)
-            : String(format: "%.0f\"", seconds)
+        let seconds = 1 / denom
+        if seconds >= 10 { return String(format: "%.0f\"", seconds) }
+        let s = String(format: "%.1f", seconds)
+        return (s.hasSuffix(".0") ? String(s.dropLast(2)) : s) + "\""
     }
 
     /// "1024/256" -> "f/4"

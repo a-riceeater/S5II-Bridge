@@ -352,6 +352,7 @@ final class BridgeModel {
                 logWarn(.command, "settings load failed", detail: error.localizedDescription)
             }
             isLoadingSettings = false
+            drainQueuedApply()
         }
     }
 
@@ -365,8 +366,32 @@ final class BridgeModel {
         }
     }
 
+    /// Values the user has dialed in that the camera hasn't confirmed yet.
+    /// Shown in place of the camera's value so a dial doesn't snap back while
+    /// the write is in flight.
+    private(set) var pendingValues: [SettingKey: String] = [:]
+
+    /// The latest value dialed while a write was already in flight. Only the
+    /// newest one per key survives, so a fast scrub costs one extra write, not
+    /// one per detent.
+    private var queuedApply: [(SettingKey, String)] = []
+
+    func displayRaw(_ key: SettingKey) -> String? {
+        pendingValues[key] ?? settings.raw(key)
+    }
+
+    func displayLabel(_ key: SettingKey) -> String {
+        guard let r = displayRaw(key) else { return "—" }
+        return SettingFormat.label(for: key, raw: r)
+    }
+
     func apply(_ key: SettingKey, value: String) {
-        guard !isLoadingSettings else { return }
+        pendingValues[key] = value
+        guard !isLoadingSettings else {
+            queuedApply.removeAll { $0.0 == key }
+            queuedApply.append((key, value))
+            return
+        }
         isLoadingSettings = true
         settingsError = nil
         haptic(.light)
@@ -379,10 +404,28 @@ final class BridgeModel {
                 settings = try await session.fetchExposureSettings()
             } catch {
                 settingsError = error.localizedDescription
+                // Give up on everything dialed since; show the camera's truth.
+                queuedApply.removeAll()
+                pendingValues.removeAll()
                 haptic(.rigid)
             }
+            // Drop the optimistic value unless a newer one for this key is queued.
+            if pendingValues[key] == value { pendingValues[key] = nil }
             isLoadingSettings = false
+            drainQueuedApply()
         }
+    }
+
+    private func drainQueuedApply() {
+        guard !queuedApply.isEmpty else { return }
+        // Recording started (or the link dropped) while writes were queued.
+        guard settingsAvailable else {
+            queuedApply.removeAll()
+            pendingValues.removeAll()
+            return
+        }
+        let (key, value) = queuedApply.removeFirst()
+        apply(key, value: value)
     }
 
     // MARK: - Developer console
